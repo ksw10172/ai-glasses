@@ -300,6 +300,7 @@ async function callModel({provider,model,key,sys,hist,q,b64,signal}){
 function errText(err,model){
   const s=err.status;
   if(s===401||s===403)return "API 키가 맞지 않거나 권한이 없어요. 설정에서 키를 확인해 주세요.";
+  if(s===402||/prepayment credits are depleted|credit balance is too low|insufficient_quota/i.test(err.message||""))return "이 키의 계정이나 프로젝트에 결제 잔액이 없어요. Gemini라면 결제가 연결되지 않은 새 프로젝트에서 키를 다시 만들면 무료 등급으로 쓸 수 있어요. ("+err.message+")";
   if(s===404)return "모델 이름을 찾을 수 없어요: "+model+". 설정에서 모델을 바꿔 보세요.";
   if(s===429)return "요청 한도에 걸렸어요. 무료 등급은 분당·하루 요청 수가 정해져 있어요. 1분쯤 뒤 다시 해 보세요.";
   if(err.name==="TypeError")return "서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.";
