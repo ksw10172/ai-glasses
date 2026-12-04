@@ -31,7 +31,15 @@ button{cursor:pointer}
 .hud{position:absolute;z-index:3;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .pill{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:20px;background:rgba(8,9,11,.66);border:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #who{max-width:52vw;display:block;line-height:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.view:has(#cap:not([hidden])) .br.c,.view:has(#cap:not([hidden])) .br.d{opacity:0}
+.view:has(#cap:not([hidden])) .br.c,.view:has(#cap:not([hidden])) .br.d,.view:has(#timer:not([hidden])) .br.c,.view:has(#timer:not([hidden])) .br.d{opacity:0}
+.timer{position:absolute;z-index:2;left:12px;right:12px;bottom:14px;background:rgba(8,9,11,.8);border-radius:12px;padding:9px 14px 7px}
+.tbar{height:6px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden}
+#tfill{display:block;height:100%;width:100%;background:var(--rec);border-radius:3px;transform-origin:left center}
+#tfill.busy{background:#fff;animation:pulse 1s ease-in-out infinite}
+.tline{display:flex;justify-content:space-between;gap:10px;margin-top:5px;font-size:13px;line-height:1.4;color:#e3e6e9;font-variant-numeric:tabular-nums}
+#tleft{white-space:nowrap}
+#tlast{color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.view:has(#timer:not([hidden])) .cap{bottom:68px}
 .icons{display:flex;gap:6px;flex:none}
 .ibtn{width:44px;height:44px;border-radius:22px;border:0;background:rgba(8,9,11,.66);display:grid;place-items:center}
 .ibtn svg{width:22px;height:22px}
@@ -66,6 +74,10 @@ button{cursor:pointer}
   </div>
   <img id="sent" alt="AI에 보낸 장면" hidden>
   <div class="cap" id="cap" aria-live="polite" hidden></div>
+  <div class="timer" id="timer" hidden>
+    <div class="tbar" role="progressbar" aria-label="다음 자동 해설까지 남은 시간"><span id="tfill"></span></div>
+    <div class="tline"><span id="tleft">다음 확인까지 10초</span><span id="tlast"></span></div>
+  </div>
   <div class="start" id="start">
     <div>
       <svg width="88" height="60" viewBox="0 0 56 40" aria-hidden="true"><rect x="2" y="10" width="22" height="18" rx="9" fill="none" stroke="#f3f4f5" stroke-width="2"/><rect x="32" y="10" width="22" height="18" rx="9" fill="none" stroke="#f3f4f5" stroke-width="2"/><path d="M24 17q4-4 8 0" fill="none" stroke="#f3f4f5" stroke-width="2"/><circle cx="46" cy="6" r="3" fill="#ff4d42"/></svg>
@@ -321,27 +333,29 @@ async function ask(q,opts){
   if(!key){if(!narr)openSettings("API 키를 먼저 넣어 주세요.");return}
   q=(q||"").trim();
   if(!narr&&!q){caption("질문을 말하거나 입력해 주세요.",true);return}
-  if(S.busy){if(narr)return;if(S.ctrl)S.ctrl.abort()}
+  if(S.busy){if(narr)return "busy";if(S.ctrl)S.ctrl.abort()}
   if(!narr)stopSpeak();
   pauseRec();
-  let shot;try{shot=grab(cfg.quality)}catch(e){caption(e.message,true);return}
+  let shot;try{shot=grab(cfg.quality)}catch(e){caption(e.message,true);return "error"}
   const ctrl=new AbortController();S.ctrl=ctrl;S.busy=true;led();
   if(!narr){$("sent").src=shot.url;$("sent").hidden=false;caption((opts.label||q)+"\n…")}
   const model=cfg.models[cfg.provider];
   try{
     const a=(await callModel({provider:cfg.provider,model,key,sys:sysPrompt(cfg),hist:narr?[]:S.hist.slice(-4),q:narr?narrPrompt():q,b64:shot.b64,signal:ctrl.signal})).trim();
     bump();
-    if(S.ctrl!==ctrl)return;
-    if(narr){if(!a||/^PASS\b/i.test(a))return;S.lastNarr=a}
+    if(S.ctrl!==ctrl)return "aborted";
+    if(narr){if(!a||/^PASS\b/i.test(a))return "pass";S.lastNarr=a}
     else{S.hist.push({q,a:a||"(빈 답)"});if(S.hist.length>8)S.hist.shift()}
     const shown=a||"답이 비어 있어요. 다시 물어봐 주세요.";
     caption(shown);addLog(narr?"자동 해설":(opts.label||q),shown,shot.url);
     if(a)speak(a);
+    return "said";
   }catch(err){
-    if(ctrl.signal.aborted)return;
+    if(ctrl.signal.aborted)return "aborted";
     const m=errText(err,model);caption(m,true);
     if(err.status===429)S.pauseUntil=Date.now()+60000;
     else if(narr)S.pauseUntil=Date.now()+30000;
+    return "error";
   }finally{
     if(S.ctrl===ctrl){S.ctrl=null;S.busy=false;led();if(!S.speaking)resumeRec()}
   }
@@ -361,6 +375,7 @@ function speak(text){
     S.curU=u;
     u.onend=u.onerror=()=>{if(S.curU!==u)return;S.curU=null;S.speaking=false;resumeRec()};
     S.speaking=true;speechSynthesis.speak(u);
+    setTimeout(()=>{if(S.curU===u&&!speechSynthesis.speaking)u.onend()},4000+text.length*150);
   }catch(e){S.speaking=false;resumeRec()}
 }
 function stopSpeak(){S.curU=null;try{speechSynthesis.cancel()}catch(e){}S.speaking=false}
@@ -415,24 +430,57 @@ function onWake(t){
 }
 
 function narrUI(){const b=$("narr");b.classList.toggle("on",S.narrate);b.textContent=S.narrate?"자동 해설 켬":"자동 해설 끔";b.setAttribute("aria-pressed",String(S.narrate))}
-function tick(delay){
+S.cyc={phase:"count",start:0,dur:1};S.checks=0;S.raf=0;
+const RESULT={said:"새 해설을 말함",pass:"새로 말할 것 없음",error:"오류",aborted:"다른 질문 때문에 취소",busy:"다른 답을 받는 중이라 넘김"};
+function setLast(t){S.checks++;$("tlast").textContent=S.checks+"번째 확인: "+t}
+function startCount(ms){
   clearTimeout(S.timer);if(!S.narrate)return;
-  S.timer=setTimeout(async()=>{
-    try{
-      if(!S.busy&&!S.speaking&&S.recMode!=="ptt"&&!S.awaitQ&&Date.now()>S.pauseUntil&&!document.hidden){
-        const th=thumb();
-        if(th&&(!S.lastThumb||diff(th,S.lastThumb)>CHANGE)){S.lastThumb=th;await ask("",{narr:true})}
-      }
-    }catch(e){}
-    tick(cfg.interval*1000);
-  },delay);
+  S.cyc={phase:"count",start:performance.now(),dur:ms};$("tfill").classList.remove("busy");
+  S.timer=setTimeout(fire,ms);
+}
+function waitReason(){
+  if(S.busy)return "다른 답을 받는 중… 끝나면 확인";
+  if(S.speaking)return "답을 읽는 중… 끝나면 확인";
+  if(S.recMode==="ptt"||S.awaitQ)return "말을 듣는 중… 끝나면 확인";
+  if(Date.now()<S.pauseUntil)return "잠시 쉬는 중 · "+Math.ceil((S.pauseUntil-Date.now())/1000)+"초 뒤 다시 시작";
+  if(document.hidden)return "화면이 꺼져 있어 대기";
+  return "";
+}
+async function fire(){
+  if(!S.narrate)return;
+  const why=waitReason();
+  if(why){S.cyc={phase:"wait",label:why};$("tfill").classList.remove("busy");S.timer=setTimeout(fire,400);return}
+  const th=thumb();
+  if(!th){setLast("카메라 준비 안 됨");startCount(cfg.interval*1000);return}
+  if(S.lastThumb&&diff(th,S.lastThumb)<=CHANGE){setLast("장면 변화 없음, 안 보냄");startCount(cfg.interval*1000);return}
+  S.lastThumb=th;S.cyc={phase:"send"};$("tfill").classList.add("busy");
+  let res="error";try{res=await ask("",{narr:true})||"error"}catch(e){}
+  if(!S.narrate)return;
+  setLast(RESULT[res]||"건너뜀");
+  startCount(cfg.interval*1000);
+}
+function frame(){
+  if(!S.narrate){S.raf=0;return}
+  const c=S.cyc;let frac=1,label;
+  if(c.phase==="count"){const rem=Math.max(0,c.dur-(performance.now()-c.start));frac=c.dur?rem/c.dur:0;label="다음 확인까지 "+Math.ceil(rem/1000)+"초"}
+  else if(c.phase==="send")label="장면 보내는 중…";
+  else label=c.label;
+  $("tfill").style.transform="scaleX("+frac.toFixed(4)+")";
+  if($("tleft").textContent!==label)$("tleft").textContent=label;
+  S.raf=requestAnimationFrame(frame);
 }
 $("narr").addEventListener("click",()=>{
   if(!S.started){caption("먼저 ‘카메라 켜고 시작’을 눌러 주세요.",true);return}
   if(!keys[cfg.provider]){openSettings("자동 해설을 쓰려면 API 키가 필요해요.");return}
   S.narrate=!S.narrate;narrUI();
-  if(S.narrate){S.lastThumb=null;S.lastNarr="";S.pauseUntil=0;caption("자동 해설을 켰어요. 장면이 바뀔 때만 "+cfg.interval+"초 간격으로 말해요.");tick(600)}
-  else{clearTimeout(S.timer);caption("자동 해설을 껐어요.")}
+  if(S.narrate){
+    S.lastThumb=null;S.lastNarr="";S.pauseUntil=0;S.checks=0;$("tlast").textContent="";$("timer").hidden=false;
+    caption("자동 해설을 켰어요. "+cfg.interval+"초마다 장면을 확인하고, 바뀌었을 때만 보내요.");
+    if(!S.raf)S.raf=requestAnimationFrame(frame);
+    fire();
+  }else{
+    clearTimeout(S.timer);cancelAnimationFrame(S.raf);S.raf=0;$("timer").hidden=true;caption("자동 해설을 껐어요.");
+  }
 });
 $("now").addEventListener("click",()=>ask("지금 보이는 장면을 설명해줘.",{label:"지금 설명"}));
 $("askf").addEventListener("submit",e=>{e.preventDefault();const v=$("q").value;$("q").value="";$("q").blur();ask(v)});
