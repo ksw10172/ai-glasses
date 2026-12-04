@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0c0e">
+<title>AI 안경 라이브</title>
+<style>
+/* VOICE: a camera app, quiet and exact; the view is the product
+   IDEA: the phone screen behaves like the glasses' viewfinder and HUD
+   PICTURE: the live camera filling the screen, corner brackets, the answer captioned on top
+   COLOUR and TYPE: viewfinder black, white ink, capture-LED red; system UI font for speed
+   LAYOUT: view on top, control dock below (chips, mic, typed question); settings as a bottom sheet */
+:root{--bg:#0b0c0e;--ink:#f3f4f5;--mute:#a3aab2;--panel:#17191c;--line:#2c3035;--rec:#ff4d42;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--rec);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.app{height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto}
+.view{position:relative;overflow:hidden;background:#000}
+#vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#vid.mirror{transform:scaleX(-1)}
+.br{position:absolute;width:28px;height:28px;border:0 solid rgba(255,255,255,.7);z-index:1}
+.br.a{top:calc(58px + env(safe-area-inset-top));left:14px;border-width:2px 0 0 2px;border-top-left-radius:6px}
+.br.b{top:calc(58px + env(safe-area-inset-top));right:14px;border-width:2px 2px 0 0;border-top-right-radius:6px}
+.br.c{bottom:14px;left:14px;border-width:0 0 2px 2px;border-bottom-left-radius:6px}
+.br.d{bottom:14px;right:14px;border-width:0 2px 2px 0;border-bottom-right-radius:6px}
+.hud{position:absolute;z-index:3;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:20px;background:rgba(8,9,11,.66);border:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#who{max-width:52vw;display:block;line-height:40px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.view:has(#cap:not([hidden])) .br.c,.view:has(#cap:not([hidden])) .br.d{opacity:0}
+.icons{display:flex;gap:6px;flex:none}
+.ibtn{width:44px;height:44px;border-radius:22px;border:0;background:rgba(8,9,11,.66);display:grid;place-items:center}
+.ibtn svg{width:22px;height:22px}
+.ibtn.off{opacity:.5}
+.led{flex:none;width:10px;height:10px;border-radius:50%;background:#6b7178}
+.led.on{background:var(--rec);animation:pulse 1s ease-in-out infinite}
+.led.wake{background:#4fd18b}
+@keyframes pulse{50%{opacity:.35}}
+#sent{position:absolute;z-index:2;top:calc(62px + env(safe-area-inset-top));right:14px;width:64px;height:86px;object-fit:cover;border:2px solid #fff;border-radius:8px}
+.cap{position:absolute;z-index:2;left:12px;right:12px;bottom:14px;background:rgba(8,9,11,.8);border-radius:14px;padding:12px 16px;font-size:17px;line-height:1.5;max-height:42%;overflow:auto;white-space:pre-wrap}
+.cap.warn{color:#ffb4ae}
+.start{position:absolute;inset:0;z-index:5;background:var(--bg);display:grid;place-items:center;padding:24px;text-align:center}
+.start h1{font-size:clamp(28px,7vw,40px);line-height:1.08;margin:16px 0 8px;font-weight:650}
+.start p{color:var(--mute);max-width:26em;margin:0 auto 20px}
+.big{min-height:52px;padding:0 26px;border-radius:26px;border:0;background:var(--rec);color:#fff;font-weight:650;font-size:17px}
+.link{background:none;border:0;color:var(--mute);text-decoration:underline;min-height:44px;margin-top:6px}
+.err{color:#ffb4ae;min-height:1.5em;margin-top:12px;font-size:15px}
+</style>
+</head>
+<body>
+<div class="app">
+<section class="view" aria-label="카메라 화면">
+  <video id="vid" playsinline muted autoplay></video>
+  <span class="br a"></span><span class="br b"></span><span class="br c"></span><span class="br d"></span>
+  <div class="hud">
+    <span class="pill"><span class="led" id="led"></span><span id="who">설정 필요</span></span>
+    <div class="icons">
+      <button class="ibtn" id="sound" type="button" aria-label="소리 끄기"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h4l5 4V6L8 10H4z"/><path id="wave" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+      <button class="ibtn" id="flip" type="button" aria-label="카메라 전환"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><path d="M9 13.5a3 3 0 0 0 5.5 1.5M15 12.5a3 3 0 0 0-5.5-1.5"/><path d="M14.5 15v-2h2M9.5 11v2h-2"/></svg></button>
+      <button class="ibtn" id="gear" type="button" aria-label="설정"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg></button>
+    </div>
+  </div>
+  <img id="sent" alt="AI에 보낸 장면" hidden>
+  <div class="cap" id="cap" aria-live="polite" hidden></div>
+  <div class="start" id="start">
+    <div>
+      <svg width="88" height="60" viewBox="0 0 56 40" aria-hidden="true"><rect x="2" y="10" width="22" height="18" rx="9" fill="none" stroke="#f3f4f5" stroke-width="2"/><rect x="32" y="10" width="22" height="18" rx="9" fill="none" stroke="#f3f4f5" stroke-width="2"/><path d="M24 17q4-4 8 0" fill="none" stroke="#f3f4f5" stroke-width="2"/><circle cx="46" cy="6" r="3" fill="#ff4d42"/></svg>
+      <h1>AI 안경 라이브</h1>
+      <p>폰 카메라를 안경 카메라처럼 켜 두고, 말로 묻거나 자동 해설을 들어요. 답은 소리로 읽어 줘요.</p>
+      <button class="big" id="go" type="button">카메라 켜고 시작</button><br>
+      <button class="link" id="pre" type="button">설정 먼저 하기 (API 키)</button>
+      <div class="err" id="startErr"></div>
+    </div>
+  </div>
+</section>
+
+<style>
+.dock{padding:10px 14px calc(12px + env(safe-area-inset-bottom));display:grid;gap:10px;background:var(--bg)}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:var(--panel);font-size:15px}
+.ctl{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
+.side{min-height:48px;padding:0 14px;border-radius:24px;border:1px solid var(--line);background:transparent;font-size:15px;white-space:nowrap}
+.side.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#narr{justify-self:end}#now{justify-self:start}
+.mic{width:76px;height:76px;border-radius:50%;border:4px solid var(--ink);background:transparent;display:grid;place-items:center}
+.mic span{width:58px;height:58px;border-radius:50%;background:var(--rec);display:grid;place-items:center;transition:transform .15s}
+.mic.on span{animation:pulse 1s ease-in-out infinite;transform:scale(.86)}
+.mic svg{width:26px;height:26px}
+.askf{display:flex;gap:8px}
+.askf input{flex:1;min-height:48px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);font-size:16px}
+.send{min-height:48px;padding:0 18px;border-radius:12px;border:0;background:var(--ink);color:var(--bg);font-weight:650}
+@media(min-width:900px){.app{grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:100dvh}.dock{align-content:end;border-left:1px solid var(--line)}}
+</style>
+<section class="dock" aria-label="조작">
+  <div class="chips" id="chips"></div>
+  <div class="ctl">
+    <button class="side" id="narr" type="button" aria-pressed="false">자동 해설 끔</button>
+    <button class="mic" id="mic" type="button" aria-label="눌러서 말로 묻기"><span><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span></button>
+    <button class="side" id="now" type="button">지금 설명</button>
+  </div>
+  <form class="askf" id="askf">
+    <label for="q" style="position:absolute;width:1px;height:1px;overflow:hidden">질문</label>
+    <input id="q" placeholder="입력해서 묻기" autocomplete="off" enterkeyhint="send">
+    <button class="send" type="submit">묻기</button>
+  </form>
+</section>
+</div>
+
+<style>
+dialog{width:min(560px,100vw);max-width:100vw;max-height:92dvh;margin:auto auto 0;padding:0;border:0;border-radius:18px 18px 0 0;background:var(--panel);color:var(--ink)}
+@media(min-width:700px){dialog{margin:auto;border-radius:18px}}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+.sheet{max-height:92dvh;overflow:auto;padding:20px 20px calc(20px + env(safe-area-inset-bottom))}
+.sheet h2{margin:0 0 4px;font-size:22px;font-weight:650}
+.msg{color:#ffb4ae;min-height:1.4em;margin:0 0 8px;font-size:15px}
+.f{display:grid;gap:6px;margin-bottom:14px}
+.f>span{font-size:14px;color:var(--mute)}
+.f input,.f select{min-height:48px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:16px;width:100%}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.keyrow{display:flex;gap:8px}
+.keyrow button,.tbtn{min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:transparent;white-space:nowrap}
+.note{font-size:14px;color:var(--mute);margin:-6px 0 14px}
+.note a{color:var(--ink)}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:8px}
+.chk input{width:22px;height:22px;accent-color:var(--rec)}
+.bar{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin:6px 0 16px}
+#testOut{font-size:14px;color:var(--mute);margin:0 0 16px;white-space:pre-wrap}
+.log{list-style:none;padding:0;margin:8px 0 18px;display:grid;gap:8px}
+.log li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;background:var(--bg);border-radius:10px;padding:8px}
+.log img{width:52px;height:52px;object-fit:cover;border-radius:6px}
+.log b{display:block;font-size:14px;font-weight:600}
+.log p{margin:2px 0 0;font-size:14px;color:var(--mute)}
+.foot{position:sticky;bottom:0;display:flex;gap:10px;padding-top:10px;background:var(--panel)}
+.foot .big{flex:1}
+</style>
+<dialog id="set">
+<form method="dialog" class="sheet" id="setf">
+  <h2>설정</h2>
+  <p class="msg" id="setMsg"></p>
+  <label class="f"><span>AI 서비스</span>
+    <select id="fProv"><option value="gemini">Gemini (무료 등급 있음)</option><option value="claude">Claude</option><option value="openai">GPT (OpenAI)</option></select></label>
+  <div class="f"><span>API 키</span>
+    <div class="keyrow"><input id="fKey" type="password" autocomplete="off" spellcheck="false" placeholder="키를 붙여 넣으세요" aria-label="API 키"><button type="button" id="fShow">보기</button></div></div>
+  <p class="note" id="fNote"></p>
+  <label class="chk"><input type="checkbox" id="fRemember"> 이 폰에 키 기억하기 (이 브라우저에만 저장돼요)</label>
+  <label class="f"><span>모델 이름</span><input id="fModel" list="models" autocomplete="off" spellcheck="false"><datalist id="models"></datalist></label>
+  <div class="two">
+    <label class="f"><span>답 길이</span><select id="fLen"><option value="short">짧게</option><option value="long">자세히</option></select></label>
+    <label class="f"><span>답 언어</span><select id="fLang"><option value="ko">한국어</option><option value="en">English</option></select></label>
+  </div>
+  <div class="two">
+    <label class="f"><span>보내는 화질</span><select id="fQual"><option value="768">보통 (빠름)</option><option value="1280">선명 (글자용)</option></select></label>
+    <label class="f"><span>자동 해설 간격</span><select id="fInt"><option value="5">5초</option><option value="10">10초</option><option value="20">20초</option><option value="30">30초</option></select></label>
+  </div>
+  <label class="chk"><input type="checkbox" id="fWake"> 호출어로 부르기 (실험, 마이크가 계속 켜져요)</label>
+  <label class="f"><span>호출어</span><input id="fWord" autocomplete="off"></label>
+  <div class="bar"><button type="button" class="tbtn" id="fTest">연결 테스트</button><span id="cntLine" style="font-size:14px;color:var(--mute)">오늘 보낸 요청 <b id="cnt">0</b>건</span></div>
+  <p id="testOut"></p>
+  <h2 style="font-size:18px">최근 대화</h2>
+  <ul class="log" id="log"><li style="display:block;color:var(--mute);font-size:14px">아직 없어요.</li></ul>
+  <div class="foot"><button class="big" value="save" id="fSave">저장하고 닫기</button></div>
+</form>
+</dialog>
+
+<script>
+{
+const PROV={
+  gemini:{label:"Gemini",models:["gemini-3.1-flash-lite","gemini-3-flash-preview","gemini-2.5-flash","gemini-3.5-flash"],
+    key:"https://aistudio.google.com/apikey",
+    note:"Google AI Studio에서 무료로 키를 받을 수 있어요. 무료 등급은 분당·하루 요청 수 제한이 있고, 보낸 내용이 Google 제품 개선에 쓰일 수 있으니 회사 문서나 개인정보는 비추지 마세요."},
+  claude:{label:"Claude",models:["claude-haiku-5-5","claude-sonnet-5-5"],
+    key:"https://console.anthropic.com/settings/keys",
+    note:"Claude API는 사용한 만큼 돈이 나가요. 새 계정에 주는 소액 무료 크레딧으로 테스트할 수 있어요."},
+  openai:{label:"GPT",models:["gpt-4o-mini"],
+    key:"https://platform.openai.com/api-keys",
+    note:"OpenAI API는 사용한 만큼 돈이 나가요. 계정에 크레딧이 있어야 동작해요."}
+};
+const CHIPS=[["이게 뭐야?","이게 뭐야? 무엇인지 알려줘."],["글자 읽어줘","보이는 글자를 그대로 읽어줘."],["번역해줘","보이는 글자를 답변 언어로 번역해줘."],["라벨 정리","라벨이나 문서에서 품명, 수량, 번호 같은 핵심 정보만 말해줘."],["주의할 점","이 장면에서 안전상 주의할 점이 있으면 알려줘."],["길 안내","지금 보이는 표지판이나 방향 정보를 알려줘."]];
+const CHANGE=10;
+const $=id=>document.getElementById(id);
+const store={
+  get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},
+  del(k){try{localStorage.removeItem(k)}catch(e){}}
+};
+const DEF={provider:"gemini",models:{gemini:PROV.gemini.models[0],claude:PROV.claude.models[0],openai:PROV.openai.models[0]},len:"short",lang:"ko",quality:768,interval:10,wake:false,wakeWord:"안경아",remember:true,sound:true};
+const cfg=Object.assign({},DEF,store.get("aig-cfg",{}));
+cfg.models=Object.assign({},DEF.models,cfg.models||{});
+const keys={};for(const p in PROV)keys[p]=store.get("aig-key-"+p,"");
+const S={stream:null,facing:"environment",started:false,busy:false,ctrl:null,speaking:false,narrate:false,timer:null,lastThumb:null,lastNarr:"",hist:[],log:[],pauseUntil:0,rec:null,recMode:"off",ptt:"",awaitQ:false,awaitT:null,audio:null,lock:null};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+
+const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const bump=()=>{const k="aig-n-"+today(),n=store.get(k,0)+1;store.set(k,n);$("cnt").textContent=n};
+const saveCfg=()=>store.set("aig-cfg",cfg);
+const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+
+function caption(t,warn){const c=$("cap");c.textContent=t||"";c.hidden=!t;c.classList.toggle("warn",!!warn);c.scrollTop=c.scrollHeight}
+function led(){const l=$("led");l.classList.toggle("on",S.busy||S.recMode==="ptt");l.classList.toggle("wake",!S.busy&&S.recMode==="wake")}
+function who(){$("who").textContent=PROV[cfg.provider].label+" · "+cfg.models[cfg.provider]+(keys[cfg.provider]?"":" (키 없음)")}
+function soundUI(){$("sound").classList.toggle("off",!cfg.sound);$("sound").setAttribute("aria-label",cfg.sound?"소리 끄기":"소리 켜기");$("wave").style.display=cfg.sound?"":"none"}
+
+$("chips").innerHTML=CHIPS.map((c,i)=>'<button class="chip" type="button" data-i="'+i+'">'+c[0]+"</button>").join("");
+$("chips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(b)ask(CHIPS[+b.dataset.i][1],{label:CHIPS[+b.dataset.i][0]})});
+
+async function startCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Object.assign(new Error("no-media"),{name:"NoMedia"});
+  if(S.stream)S.stream.getTracks().forEach(t=>t.stop());
+  S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:S.facing},width:{ideal:1280},height:{ideal:960}},audio:false});
+  const v=$("vid");v.srcObject=S.stream;v.classList.toggle("mirror",S.facing==="user");
+  try{await v.play()}catch(e){}
+}
+async function keepAwake(){try{if(navigator.wakeLock)S.lock=await navigator.wakeLock.request("screen")}catch(e){}}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.started)keepAwake()});
+
+$("go").addEventListener("click",async()=>{
+  try{const u=new SpeechSynthesisUtterance(" ");u.volume=0;speechSynthesis.speak(u)}catch(e){}
+  try{S.audio=S.audio||new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
+  $("startErr").textContent="";
+  if(!window.isSecureContext){$("startErr").textContent="카메라는 https:// 주소나 localhost에서만 켜져요. 이 파일을 https로 올려서 열어 주세요.";return}
+  try{
+    await startCam();S.started=true;$("start").hidden=true;keepAwake();
+    if(!keys[cfg.provider])openSettings("API 키를 넣어야 질문할 수 있어요.");
+    else caption("준비됐어요. 가운데 버튼을 누르고 말하거나, 아래 버튼을 눌러 보세요.");
+    resumeRec();
+  }catch(e){
+    $("startErr").textContent=e.name==="NotAllowedError"?"카메라 권한을 허락해 주세요. 브라우저 주소창의 권한 설정에서 바꿀 수 있어요.":e.name==="NoMedia"?"이 브라우저는 카메라를 지원하지 않아요.":"카메라를 켜지 못했어요: "+e.message;
+  }
+});
+$("pre").addEventListener("click",()=>openSettings(""));
+$("flip").addEventListener("click",async()=>{if(!S.started)return;S.facing=S.facing==="environment"?"user":"environment";try{await startCam()}catch(e){caption("카메라를 바꾸지 못했어요.",true)}});
+$("sound").addEventListener("click",()=>{cfg.sound=!cfg.sound;saveCfg();soundUI();if(!cfg.sound)stopSpeak()});
+$("gear").addEventListener("click",()=>openSettings(""));
+
+function grab(size){
+  const v=$("vid");
+  if(!v.videoWidth)throw new Error("카메라가 아직 준비되지 않았어요.");
+  const k=Math.min(1,size/Math.max(v.videoWidth,v.videoHeight));
+  const c=document.createElement("canvas");c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);
+  c.getContext("2d").drawImage(v,0,0,c.width,c.height);
+  const url=c.toDataURL("image/jpeg",0.72);
+  return {url,b64:url.slice(url.indexOf(",")+1)};
+}
+function thumb(){
+  const v=$("vid");if(!v.videoWidth)return null;
+  const c=document.createElement("canvas");c.width=32;c.height=24;
+  const x=c.getContext("2d",{willReadFrequently:true});x.drawImage(v,0,0,32,24);
+  const d=x.getImageData(0,0,32,24).data,g=new Uint8Array(768);
+  for(let i=0;i<768;i++)g[i]=(d[i*4]*3+d[i*4+1]*6+d[i*4+2])/10;
+  return g;
+}
+function diff(a,b){let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i]);return s/a.length}
+
+function sysPrompt(c){
+  return "당신은 사용자가 쓰고 있는 AI 안경의 음성 비서입니다. 첨부 사진은 안경 카메라가 지금 사용자의 시점에서 본 장면입니다. "
+    +"답은 스피커로 들려주니 마크다운, 목록, 이모지, 특수기호 없이 말하듯 답하세요. "
+    +(c.len==="long"?"5~8문장 정도로 자세히 답하세요. ":"2~3문장 안으로 짧게 답하세요. ")
+    +"사진에서 확실하지 않은 것은 추측이라고 밝히고, 사진과 관계없는 질문이면 일반 지식으로 답하세요. 답변 언어: "+(c.lang==="en"?"English":"한국어")+".";
+}
+function narrPrompt(){
+  return "자동 해설 모드입니다. 사용자가 지금 알면 좋을 만한 것을 한 문장으로만 말하세요. 바로 전에 한 말: \""+(S.lastNarr||"없음")+"\". 그때와 비교해 새로 말할 것이 없으면 다른 말 없이 PASS 라고만 답하세요.";
+}
+
+async function postJSON(url,headers,body,signal){
+  const r=await fetch(url,{method:"POST",headers:Object.assign({"Content-Type":"application/json"},headers),body:JSON.stringify(body),signal});
+  let j=null;try{j=await r.json()}catch(e){}
+  if(!r.ok){const m=(j&&j.error&&(j.error.message||j.error.type))||("HTTP "+r.status);throw Object.assign(new Error(m),{status:r.status})}
+  return j||{};
+}
+async function callModel({provider,model,key,sys,hist,q,b64,signal}){
+  if(provider==="gemini"){
+    const contents=[];
+    hist.forEach(t=>{contents.push({role:"user",parts:[{text:t.q}]});contents.push({role:"model",parts:[{text:t.a}]})});
+    contents.push({role:"user",parts:[{inline_data:{mime_type:"image/jpeg",data:b64}},{text:q}]});
+    const j=await postJSON("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{"x-goog-api-key":key},
+      {system_instruction:{parts:[{text:sys}]},contents,generationConfig:{maxOutputTokens:1024,temperature:0.4}},signal);
+    const c=j.candidates&&j.candidates[0];
+    if(!c){throw new Error(j.promptFeedback&&j.promptFeedback.blockReason?"요청이 차단됐어요: "+j.promptFeedback.blockReason:"빈 응답이 왔어요.")}
+    return ((c.content&&c.content.parts)||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
+  }
+  if(provider==="claude"){
+    const messages=[];
+    hist.forEach(t=>{messages.push({role:"user",content:t.q});messages.push({role:"assistant",content:t.a})});
+    messages.push({role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:q}]});
+    const j=await postJSON("https://api.anthropic.com/v1/messages",{"x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+      {model,max_tokens:600,system:sys,messages},signal);
+    return (j.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("");
+  }
+  const messages=[{role:"system",content:sys}];
+  hist.forEach(t=>{messages.push({role:"user",content:t.q});messages.push({role:"assistant",content:t.a})});
+  messages.push({role:"user",content:[{type:"text",text:q},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64,detail:"low"}}]});
+  const j=await postJSON("https://api.openai.com/v1/chat/completions",{Authorization:"Bearer "+key},{model,max_completion_tokens:1500,messages},signal);
+  return (j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||"";
+}
+function errText(err,model){
+  const s=err.status;
+  if(s===401||s===403)return "API 키가 맞지 않거나 권한이 없어요. 설정에서 키를 확인해 주세요.";
+  if(s===404)return "모델 이름을 찾을 수 없어요: "+model+". 설정에서 모델을 바꿔 보세요.";
+  if(s===429)return "요청 한도에 걸렸어요. 무료 등급은 분당·하루 요청 수가 정해져 있어요. 1분쯤 뒤 다시 해 보세요.";
+  if(err.name==="TypeError")return "서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.";
+  return "답을 받지 못했어요. "+err.message;
+}
+
+async function ask(q,opts){
+  opts=opts||{};
+  const narr=!!opts.narr;
+  if(!S.started){caption("먼저 ‘카메라 켜고 시작’을 눌러 주세요.",true);return}
+  const key=keys[cfg.provider];
+  if(!key){if(!narr)openSettings("API 키를 먼저 넣어 주세요.");return}
+  q=(q||"").trim();
+  if(!narr&&!q){caption("질문을 말하거나 입력해 주세요.",true);return}
+  if(S.busy){if(narr)return;if(S.ctrl)S.ctrl.abort()}
+  if(!narr)stopSpeak();
+  pauseRec();
+  let shot;try{shot=grab(cfg.quality)}catch(e){caption(e.message,true);return}
+  const ctrl=new AbortController();S.ctrl=ctrl;S.busy=true;led();
+  if(!narr){$("sent").src=shot.url;$("sent").hidden=false;caption((opts.label||q)+"\n…")}
+  const model=cfg.models[cfg.provider];
+  try{
+    const a=(await callModel({provider:cfg.provider,model,key,sys:sysPrompt(cfg),hist:narr?[]:S.hist.slice(-4),q:narr?narrPrompt():q,b64:shot.b64,signal:ctrl.signal})).trim();
+    bump();
+    if(S.ctrl!==ctrl)return;
+    if(narr){if(!a||/^PASS\b/i.test(a))return;S.lastNarr=a}
+    else{S.hist.push({q,a:a||"(빈 답)"});if(S.hist.length>8)S.hist.shift()}
+    const shown=a||"답이 비어 있어요. 다시 물어봐 주세요.";
+    caption(shown);addLog(narr?"자동 해설":(opts.label||q),shown,shot.url);
+    if(a)speak(a);
+  }catch(err){
+    if(ctrl.signal.aborted)return;
+    const m=errText(err,model);caption(m,true);
+    if(err.status===429)S.pauseUntil=Date.now()+60000;
+    else if(narr)S.pauseUntil=Date.now()+30000;
+  }finally{
+    if(S.ctrl===ctrl){S.ctrl=null;S.busy=false;led();if(!S.speaking)resumeRec()}
+  }
+}
+
+function pickVoice(lang){
+  try{const vs=speechSynthesis.getVoices();return vs.find(v=>v.lang&&v.lang.toLowerCase().startsWith(lang))||null}catch(e){return null}
+}
+function speak(text){
+  if(!cfg.sound||!("speechSynthesis" in window)){resumeRec();return}
+  try{
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang=cfg.lang==="en"?"en-US":"ko-KR";
+    const v=pickVoice(cfg.lang);if(v)u.voice=v;
+    u.rate=1.05;
+    S.curU=u;
+    u.onend=u.onerror=()=>{if(S.curU!==u)return;S.curU=null;S.speaking=false;resumeRec()};
+    S.speaking=true;speechSynthesis.speak(u);
+  }catch(e){S.speaking=false;resumeRec()}
+}
+function stopSpeak(){S.curU=null;try{speechSynthesis.cancel()}catch(e){}S.speaking=false}
+function beep(){
+  try{const a=S.audio;if(!a)return;const o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=0.08;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+0.12)}catch(e){}
+}
+
+function newRec(cont){const r=new SR();r.lang=cfg.lang==="en"?"en-US":"ko-KR";r.interimResults=true;r.continuous=cont;r.maxAlternatives=1;return r}
+function stopRec(){
+  const r=S.rec;S.rec=null;S.recMode="off";
+  if(r){r.onend=null;r.onresult=null;r.onerror=null;try{r.abort()}catch(e){}}
+  $("mic").classList.remove("on");led();
+}
+function pauseRec(){if(S.recMode==="wake")stopRec()}
+function resumeRec(){if(cfg.wake&&SR&&S.started&&S.recMode==="off"&&!S.busy&&!S.speaking)startWake()}
+
+function startPTT(){
+  if(!SR){caption("이 브라우저는 음성 인식을 지원하지 않아요. 아래 입력창을 쓰거나 키보드의 마이크로 말해 주세요.",true);return}
+  if(!S.started){caption("먼저 ‘카메라 켜고 시작’을 눌러 주세요.",true);return}
+  stopSpeak();stopRec();
+  const r=newRec(false);S.rec=r;S.recMode="ptt";S.ptt="";
+  $("mic").classList.add("on");led();caption("듣는 중… 다 말하면 버튼을 다시 눌러도 돼요.");
+  r.onresult=e=>{let fin="",tmp="";for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)fin+=t;else tmp+=t}if(fin)S.ptt+=fin;caption("듣는 중: "+(S.ptt+tmp))};
+  r.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed")caption("마이크 권한이 필요해요. 브라우저 설정에서 허락해 주세요.",true)};
+  r.onend=()=>{
+    if(S.rec!==r)return;
+    S.rec=null;S.recMode="off";$("mic").classList.remove("on");led();
+    const q=S.ptt.trim();
+    if(q)ask(q);else{caption("못 알아들었어요. 다시 눌러 말해 주세요.",true);resumeRec()}
+  };
+  try{r.start()}catch(e){stopRec()}
+}
+$("mic").addEventListener("click",()=>{if(S.recMode==="ptt"&&S.rec){try{S.rec.stop()}catch(e){}}else startPTT()});
+
+function startWake(){
+  if(S.recMode!=="off")return;
+  const r=newRec(true);S.rec=r;S.recMode="wake";led();
+  r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)onWake(e.results[i][0].transcript)};
+  r.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){cfg.wake=false;saveCfg();caption("마이크 권한이 없어서 호출어 모드를 껐어요.",true)}};
+  r.onend=()=>{if(S.rec!==r)return;S.rec=null;S.recMode="off";led();setTimeout(resumeRec,400)};
+  try{r.start()}catch(e){S.rec=null;S.recMode="off";led()}
+}
+function onWake(t){
+  t=(t||"").trim();if(!t)return;
+  if(S.awaitQ){S.awaitQ=false;clearTimeout(S.awaitT);ask(t);return}
+  const w=(cfg.wakeWord||"").replace(/\s+/g,"");if(!w)return;
+  const m=t.match(new RegExp(w.split("").map(escRe).join("\\s*")));
+  if(!m)return;
+  const rest=t.slice(m.index+m[0].length).replace(/^[\s,.!?~]+/,"").trim();
+  if(rest.length>=2)ask(rest);
+  else{S.awaitQ=true;beep();caption("네, 말씀하세요.");clearTimeout(S.awaitT);S.awaitT=setTimeout(()=>{S.awaitQ=false},8000)}
+}
+
+function narrUI(){const b=$("narr");b.classList.toggle("on",S.narrate);b.textContent=S.narrate?"자동 해설 켬":"자동 해설 끔";b.setAttribute("aria-pressed",String(S.narrate))}
+function tick(delay){
+  clearTimeout(S.timer);if(!S.narrate)return;
+  S.timer=setTimeout(async()=>{
+    try{
+      if(!S.busy&&!S.speaking&&S.recMode!=="ptt"&&!S.awaitQ&&Date.now()>S.pauseUntil&&!document.hidden){
+        const th=thumb();
+        if(th&&(!S.lastThumb||diff(th,S.lastThumb)>CHANGE)){S.lastThumb=th;await ask("",{narr:true})}
+      }
+    }catch(e){}
+    tick(cfg.interval*1000);
+  },delay);
+}
+$("narr").addEventListener("click",()=>{
+  if(!S.started){caption("먼저 ‘카메라 켜고 시작’을 눌러 주세요.",true);return}
+  if(!keys[cfg.provider]){openSettings("자동 해설을 쓰려면 API 키가 필요해요.");return}
+  S.narrate=!S.narrate;narrUI();
+  if(S.narrate){S.lastThumb=null;S.lastNarr="";S.pauseUntil=0;caption("자동 해설을 켰어요. 장면이 바뀔 때만 "+cfg.interval+"초 간격으로 말해요.");tick(600)}
+  else{clearTimeout(S.timer);caption("자동 해설을 껐어요.")}
+});
+$("now").addEventListener("click",()=>ask("지금 보이는 장면을 설명해줘.",{label:"지금 설명"}));
+$("askf").addEventListener("submit",e=>{e.preventDefault();const v=$("q").value;$("q").value="";$("q").blur();ask(v)});
+
+function addLog(q,a,img){
+  S.log.unshift({q,a,img,t:new Date()});if(S.log.length>15)S.log.pop();
+  const ul=$("log");ul.textContent="";
+  S.log.forEach(it=>{
+    const li=document.createElement("li"),im=document.createElement("img"),d=document.createElement("div"),b=document.createElement("b"),p=document.createElement("p");
+    im.src=it.img;im.alt="";b.textContent=it.t.toLocaleTimeString("ko-KR",{hour:"numeric",minute:"2-digit"})+" · "+it.q;p.textContent=it.a;
+    d.append(b,p);li.append(im,d);ul.append(li);
+  });
+}
+
+function fillModels(p){$("models").innerHTML=PROV[p].models.map(m=>'<option value="'+m+'"></option>').join("")}
+function fillNote(p){
+  const n=$("fNote");n.textContent=PROV[p].note+" ";
+  const a=document.createElement("a");a.href=PROV[p].key;a.target="_blank";a.rel="noopener";a.textContent="키 받는 곳";n.append(a);
+}
+let formProv=cfg.provider;
+const tmpKeys={};
+function openSettings(msg){
+  formProv=cfg.provider;Object.assign(tmpKeys,keys);
+  $("setMsg").textContent=msg||"";
+  $("fProv").value=cfg.provider;$("fKey").value=tmpKeys[cfg.provider]||"";$("fKey").type="password";$("fShow").textContent="보기";
+  $("fModel").value=cfg.models[cfg.provider];fillModels(cfg.provider);fillNote(cfg.provider);
+  $("fRemember").checked=cfg.remember;$("fLen").value=cfg.len;$("fLang").value=cfg.lang;$("fQual").value=String(cfg.quality);$("fInt").value=String(cfg.interval);
+  $("fWake").checked=cfg.wake;$("fWord").value=cfg.wakeWord;$("testOut").textContent="";
+  $("cnt").textContent=store.get("aig-n-"+today(),0);
+  if(!SR){$("fWake").disabled=true;$("fWake").parentElement.lastChild.textContent=" 호출어로 부르기 (이 브라우저는 음성 인식 미지원)"}
+  try{$("set").showModal()}catch(e){$("set").setAttribute("open","")}
+}
+$("fProv").addEventListener("change",()=>{
+  tmpKeys[formProv]=$("fKey").value.trim();
+  const tmpModel=$("fModel").value.trim();if(tmpModel)cfg.models[formProv]=tmpModel;
+  formProv=$("fProv").value;
+  $("fKey").value=tmpKeys[formProv]||"";$("fModel").value=cfg.models[formProv];fillModels(formProv);fillNote(formProv);$("testOut").textContent="";
+});
+$("fShow").addEventListener("click",()=>{const k=$("fKey");k.type=k.type==="password"?"text":"password";$("fShow").textContent=k.type==="password"?"보기":"숨기기"});
+$("fTest").addEventListener("click",async()=>{
+  const p=$("fProv").value,key=$("fKey").value.trim(),model=$("fModel").value.trim();
+  const out=$("testOut");
+  if(!key){out.textContent="키를 먼저 넣어 주세요.";return}
+  out.textContent="테스트 중…";
+  let b64;
+  try{b64=grab(256).b64}catch(e){const c=document.createElement("canvas");c.width=c.height=32;const x=c.getContext("2d");x.fillStyle="#d92d27";x.fillRect(0,0,32,32);b64=c.toDataURL("image/jpeg",0.8).split(",")[1]}
+  try{
+    const a=await callModel({provider:p,model,key,sys:"한 문장으로 짧게 답하세요.",hist:[],q:"이 사진에서 가장 눈에 띄는 색을 한 단어로 말해줘.",b64});
+    bump();out.textContent="연결 성공: "+(a.trim()||"(빈 답)");
+  }catch(e){out.textContent=errText(e,model)}
+});
+$("setf").addEventListener("submit",()=>{
+  tmpKeys[formProv]=$("fKey").value.trim();
+  cfg.provider=$("fProv").value;
+  const m=$("fModel").value.trim();if(m)cfg.models[cfg.provider]=m;
+  cfg.remember=$("fRemember").checked;cfg.len=$("fLen").value;cfg.lang=$("fLang").value;
+  cfg.quality=+$("fQual").value;cfg.interval=+$("fInt").value;
+  cfg.wakeWord=$("fWord").value.trim()||DEF.wakeWord;
+  const wasWake=cfg.wake;cfg.wake=$("fWake").checked&&!!SR;
+  for(const p in PROV){keys[p]=tmpKeys[p]||"";if(cfg.remember&&keys[p])store.set("aig-key-"+p,keys[p]);else store.del("aig-key-"+p)}
+  saveCfg();who();S.hist=[];
+  if(wasWake&&!cfg.wake&&S.recMode==="wake")stopRec();
+  if(cfg.wake)resumeRec();
+  if(S.started)caption(keys[cfg.provider]?"설정을 저장했어요.":"API 키가 없어요. 설정에서 넣어 주세요.",!keys[cfg.provider]);
+});
+
+who();soundUI();narrUI();
+if(!window.isSecureContext)$("startErr").textContent="지금 주소에서는 카메라가 안 켜져요. https:// 주소나 localhost에서 열어 주세요.";
+try{speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>{}}catch(e){}
+}
+</script>
+</body>
+</html>
