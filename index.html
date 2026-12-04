@@ -121,6 +121,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .f{display:grid;gap:6px;margin-bottom:14px}
 .f>span{font-size:14px;color:var(--mute)}
 .f input,.f select{min-height:48px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:16px;width:100%}
+.f textarea{min-height:96px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font:inherit;font-size:16px;width:100%;resize:vertical}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 .keyrow{display:flex;gap:8px}
 .keyrow button,.tbtn{min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:transparent;white-space:nowrap}
@@ -153,6 +154,8 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     <label class="f"><span>답 길이</span><select id="fLen"><option value="short">짧게</option><option value="long">자세히</option></select></label>
     <label class="f"><span>답 언어</span><select id="fLang"><option value="ko">한국어</option><option value="en">English</option></select></label>
   </div>
+  <label class="f"><span>답변 말투</span><select id="fStyle"><option value="default">기본 (친절한 비서)</option><option value="brief">요점만 (한 문장)</option><option value="casual">친구처럼 (반말)</option><option value="teacher">설명형 (이유와 쓰임까지)</option></select></label>
+  <label class="f"><span>추가 지시 (선택, 매번 함께 보내요)</span><textarea id="fCustom" rows="3" maxlength="500" placeholder="예: 답 끝에 내가 할 수 있는 행동을 하나 제안해줘. 숫자는 꼭 단위와 함께 말해줘."></textarea></label>
   <div class="two">
     <label class="f"><span>보내는 화질</span><select id="fQual"><option value="768">보통 (빠름)</option><option value="1280">선명 (글자용)</option></select></label>
     <label class="f"><span>자동 해설 간격</span><select id="fInt"><option value="5">5초</option><option value="10">10초</option><option value="20">20초</option><option value="30">30초</option></select></label>
@@ -182,13 +185,14 @@ const PROV={
 };
 const CHIPS=[["이게 뭐야?","이게 뭐야? 무엇인지 알려줘."],["글자 읽어줘","보이는 글자를 그대로 읽어줘."],["번역해줘","보이는 글자를 답변 언어로 번역해줘."],["라벨 정리","라벨이나 문서에서 품명, 수량, 번호 같은 핵심 정보만 말해줘."],["주의할 점","이 장면에서 안전상 주의할 점이 있으면 알려줘."],["길 안내","지금 보이는 표지판이나 방향 정보를 알려줘."]];
 const CHANGE=10;
+const STYLES={default:"",brief:"핵심만 한 문장으로 말하고, 인사나 맺음말은 빼세요. ",casual:"친한 친구처럼 편한 반말로 말하세요. ",teacher:"무엇인지와 함께 왜 그런지, 어디에 쓰는지까지 쉽게 풀어서 설명하세요. "};
 const $=id=>document.getElementById(id);
 const store={
   get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},
   del(k){try{localStorage.removeItem(k)}catch(e){}}
 };
-const DEF={provider:"gemini",models:{gemini:PROV.gemini.models[0],claude:PROV.claude.models[0],openai:PROV.openai.models[0]},len:"short",lang:"ko",quality:768,interval:10,wake:false,wakeWord:"안경아",remember:true,sound:true};
+const DEF={provider:"gemini",models:{gemini:PROV.gemini.models[0],claude:PROV.claude.models[0],openai:PROV.openai.models[0]},len:"short",lang:"ko",style:"default",custom:"",quality:768,interval:10,wake:false,wakeWord:"안경아",remember:true,sound:true};
 const cfg=Object.assign({},DEF,store.get("aig-cfg",{}));
 cfg.models=Object.assign({},DEF.models,cfg.models||{});
 const keys={};for(const p in PROV)keys[p]=store.get("aig-key-"+p,"");
@@ -260,6 +264,8 @@ function sysPrompt(c){
   return "당신은 사용자가 쓰고 있는 AI 안경의 음성 비서입니다. 첨부 사진은 안경 카메라가 지금 사용자의 시점에서 본 장면입니다. "
     +"답은 스피커로 들려주니 마크다운, 목록, 이모지, 특수기호 없이 말하듯 답하세요. "
     +(c.len==="long"?"5~8문장 정도로 자세히 답하세요. ":"2~3문장 안으로 짧게 답하세요. ")
+    +(STYLES[c.style]||"")
+    +(c.custom?"사용자가 정한 추가 지시도 따르세요: "+c.custom+" ":"")
     +"사진에서 확실하지 않은 것은 추측이라고 밝히고, 사진과 관계없는 질문이면 일반 지식으로 답하세요. 답변 언어: "+(c.lang==="en"?"English":"한국어")+".";
 }
 function narrPrompt(){
@@ -453,7 +459,8 @@ function openSettings(msg){
   $("setMsg").textContent=msg||"";
   $("fProv").value=cfg.provider;$("fKey").value=tmpKeys[cfg.provider]||"";$("fKey").type="password";$("fShow").textContent="보기";
   $("fModel").value=cfg.models[cfg.provider];fillModels(cfg.provider);fillNote(cfg.provider);
-  $("fRemember").checked=cfg.remember;$("fLen").value=cfg.len;$("fLang").value=cfg.lang;$("fQual").value=String(cfg.quality);$("fInt").value=String(cfg.interval);
+  $("fRemember").checked=cfg.remember;$("fLen").value=cfg.len;$("fLang").value=cfg.lang;
+  $("fStyle").value=STYLES.hasOwnProperty(cfg.style)?cfg.style:"default";$("fCustom").value=cfg.custom||"";$("fQual").value=String(cfg.quality);$("fInt").value=String(cfg.interval);
   $("fWake").checked=cfg.wake;$("fWord").value=cfg.wakeWord;$("testOut").textContent="";
   $("cnt").textContent=store.get("aig-n-"+today(),0);
   if(!SR){$("fWake").disabled=true;$("fWake").parentElement.lastChild.textContent=" 호출어로 부르기 (이 브라우저는 음성 인식 미지원)"}
@@ -483,6 +490,7 @@ $("setf").addEventListener("submit",()=>{
   cfg.provider=$("fProv").value;
   const m=$("fModel").value.trim();if(m)cfg.models[cfg.provider]=m;
   cfg.remember=$("fRemember").checked;cfg.len=$("fLen").value;cfg.lang=$("fLang").value;
+  cfg.style=$("fStyle").value;cfg.custom=$("fCustom").value.trim().slice(0,500);
   cfg.quality=+$("fQual").value;cfg.interval=+$("fInt").value;
   cfg.wakeWord=$("fWord").value.trim()||DEF.wakeWord;
   const wasWake=cfg.wake;cfg.wake=$("fWake").checked&&!!SR;
