@@ -10,7 +10,7 @@
    IDEA: the phone screen behaves like the glasses' viewfinder and HUD
    PICTURE: the live camera filling the screen, corner brackets, the answer captioned on top
    COLOUR and TYPE: viewfinder black, white ink, capture-LED red; system UI font for speed
-   LAYOUT: view on top, control dock below (chips, mic, typed question); settings as a bottom sheet */
+   LAYOUT: view on top, control dock below (auto mode, mic, answer now); settings as a bottom sheet */
 :root{--bg:#0b0c0e;--ink:#f3f4f5;--mute:#a3aab2;--panel:#17191c;--line:#2c3035;--rec:#ff4d42;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -51,6 +51,7 @@ button{cursor:pointer}
 #sent{position:absolute;z-index:2;top:calc(62px + env(safe-area-inset-top));right:14px;width:64px;height:86px;object-fit:cover;border:2px solid #fff;border-radius:8px}
 .cap{position:absolute;z-index:2;left:12px;right:12px;bottom:14px;background:rgba(8,9,11,.8);border-radius:14px;padding:12px 16px;font-size:17px;line-height:1.5;max-height:42%;overflow:auto;white-space:pre-wrap}
 .cap.warn{color:#ffb4ae}
+.cap.letter{font-size:44px;font-weight:700;line-height:1.1;text-align:center;padding:14px 16px}
 .start{position:absolute;inset:0;z-index:5;background:var(--bg);display:grid;place-items:center;padding:24px;text-align:center}
 .start h1{font-size:clamp(28px,7vw,40px);line-height:1.08;margin:16px 0 8px;font-weight:650}
 .start p{color:var(--mute);max-width:26em;margin:0 auto 20px}
@@ -92,8 +93,6 @@ button{cursor:pointer}
 
 <style>
 .dock{padding:10px 14px calc(12px + env(safe-area-inset-bottom));display:grid;gap:10px;background:var(--bg)}
-.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-.chips::-webkit-scrollbar{display:none}
 .chip{flex:none;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:var(--panel);font-size:15px}
 .ctl{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
 .side{min-height:48px;padding:0 14px;border-radius:24px;border:1px solid var(--line);background:transparent;font-size:15px;white-space:nowrap}
@@ -103,23 +102,15 @@ button{cursor:pointer}
 .mic span{width:58px;height:58px;border-radius:50%;background:var(--rec);display:grid;place-items:center;transition:transform .15s}
 .mic.on span{animation:pulse 1s ease-in-out infinite;transform:scale(.86)}
 .mic svg{width:26px;height:26px}
-.askf{display:flex;gap:8px}
-.askf input{flex:1;min-height:48px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);font-size:16px}
 .send{min-height:48px;padding:0 18px;border-radius:12px;border:0;background:var(--ink);color:var(--bg);font-weight:650}
 @media(min-width:900px){.app{grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:100dvh}.dock{align-content:end;border-left:1px solid var(--line)}}
 </style>
 <section class="dock" aria-label="조작">
-  <div class="chips" id="chips"></div>
   <div class="ctl">
     <button class="side" id="narr" type="button" aria-pressed="false">자동 해설 끔</button>
     <button class="mic" id="mic" type="button" aria-label="눌러서 말로 묻기"><span><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span></button>
     <button class="side" id="now" type="button">지금 설명</button>
   </div>
-  <form class="askf" id="askf">
-    <label for="q" style="position:absolute;width:1px;height:1px;overflow:hidden">질문</label>
-    <input id="q" placeholder="입력해서 묻기" autocomplete="off" enterkeyhint="send">
-    <button class="send" type="submit">묻기</button>
-  </form>
 </section>
 </div>
 
@@ -162,11 +153,12 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   <p class="note" id="fNote"></p>
   <label class="chk"><input type="checkbox" id="fRemember"> 이 폰에 키 기억하기 (이 브라우저에만 저장돼요)</label>
   <label class="f"><span>모델 이름</span><input id="fModel" list="models" autocomplete="off" spellcheck="false"><datalist id="models"></datalist></label>
+  <label class="f"><span>답변 모드</span><select id="fMode"><option value="mc">객관식 정답 (A / B / C / D)</option><option value="general">일반 설명</option></select></label>
   <div class="two">
-    <label class="f"><span>답 길이</span><select id="fLen"><option value="short">짧게</option><option value="long">자세히</option></select></label>
+    <label class="f"><span>답 길이 (일반 설명용)</span><select id="fLen"><option value="short">짧게</option><option value="long">자세히</option></select></label>
     <label class="f"><span>답 언어</span><select id="fLang"><option value="ko">한국어</option><option value="en">English</option></select></label>
   </div>
-  <label class="f"><span>답변 말투</span><select id="fStyle"><option value="default">기본 (친절한 비서)</option><option value="brief">요점만 (한 문장)</option><option value="casual">친구처럼 (반말)</option><option value="teacher">설명형 (이유와 쓰임까지)</option></select></label>
+  <label class="f"><span>답변 말투 (일반 설명용)</span><select id="fStyle"><option value="default">기본 (친절한 비서)</option><option value="brief">요점만 (한 문장)</option><option value="casual">친구처럼 (반말)</option><option value="teacher">설명형 (이유와 쓰임까지)</option></select></label>
   <label class="f"><span>추가 지시 (선택, 매번 함께 보내요)</span><textarea id="fCustom" rows="3" maxlength="500" placeholder="예: 답 끝에 내가 할 수 있는 행동을 하나 제안해줘. 숫자는 꼭 단위와 함께 말해줘."></textarea></label>
   <div class="two">
     <label class="f"><span>보내는 화질</span><select id="fQual"><option value="768">가볍게 (데이터 절약)</option><option value="1280">선명 (기본)</option><option value="1920">최고 (작은 글자)</option></select></label>
@@ -196,7 +188,6 @@ const PROV={
     key:"https://platform.openai.com/api-keys",
     note:"OpenAI API는 사용한 만큼 돈이 나가요. 계정에 크레딧이 있어야 동작해요."}
 };
-const CHIPS=[["이게 뭐야?","이게 뭐야? 무엇인지 알려줘."],["글자 읽어줘","보이는 글자를 그대로 읽어줘."],["번역해줘","보이는 글자를 답변 언어로 번역해줘."],["라벨 정리","라벨이나 문서에서 품명, 수량, 번호 같은 핵심 정보만 말해줘."],["주의할 점","이 장면에서 안전상 주의할 점이 있으면 알려줘."],["길 안내","지금 보이는 표지판이나 방향 정보를 알려줘."]];
 const CHANGE=10;
 const STYLES={default:"",brief:"핵심만 한 문장으로 말하고, 인사나 맺음말은 빼세요. ",casual:"친한 친구처럼 편한 반말로 말하세요. ",teacher:"무엇인지와 함께 왜 그런지, 어디에 쓰는지까지 쉽게 풀어서 설명하세요. "};
 const $=id=>document.getElementById(id);
@@ -205,7 +196,7 @@ const store={
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},
   del(k){try{localStorage.removeItem(k)}catch(e){}}
 };
-const DEF={provider:"gemini",models:{gemini:PROV.gemini.models[0],claude:PROV.claude.models[0],openai:PROV.openai.models[0]},len:"short",lang:"ko",style:"default",custom:"",quality:1280,think:"medium",interval:10,wake:false,wakeWord:"안경아",remember:true,sound:true};
+const DEF={provider:"gemini",models:{gemini:PROV.gemini.models[0],claude:PROV.claude.models[0],openai:PROV.openai.models[0]},mode:"mc",len:"short",lang:"ko",style:"default",custom:"",quality:1280,think:"medium",interval:10,wake:false,wakeWord:"안경아",remember:true,sound:true};
 const cfg=Object.assign({},DEF,store.get("aig-cfg",{}));
 cfg.models=Object.assign({},DEF.models,cfg.models||{});
 const keys={};for(const p in PROV)keys[p]=store.get("aig-key-"+p,"");
@@ -218,13 +209,11 @@ const saveCfg=()=>store.set("aig-cfg",cfg);
 if((cfg.v||0)<2){if(cfg.quality<1280)cfg.quality=1280;cfg.think=cfg.think||"medium";cfg.v=2;saveCfg()}
 const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 
-function caption(t,warn){const c=$("cap");c.textContent=t||"";c.hidden=!t;c.classList.toggle("warn",!!warn);c.scrollTop=c.scrollHeight}
+function caption(t,warn){const c=$("cap");c.textContent=t||"";c.hidden=!t;c.classList.toggle("warn",!!warn);c.classList.toggle("letter",!warn&&/^[A-D]\.?$/.test((t||"").trim()));c.scrollTop=c.scrollHeight}
+function nowUI(){$("now").textContent=cfg.mode==="mc"?"정답 보기":"지금 설명"}
 function led(){const l=$("led");l.classList.toggle("on",S.busy||S.recMode==="ptt");l.classList.toggle("wake",!S.busy&&S.recMode==="wake")}
 function who(){$("who").textContent=PROV[cfg.provider].label+" · "+cfg.models[cfg.provider]+(keys[cfg.provider]?"":" (키 없음)")}
 function soundUI(){$("sound").classList.toggle("off",!cfg.sound);$("sound").setAttribute("aria-label",cfg.sound?"소리 끄기":"소리 켜기");$("wave").style.display=cfg.sound?"":"none"}
-
-$("chips").innerHTML=CHIPS.map((c,i)=>'<button class="chip" type="button" data-i="'+i+'">'+c[0]+"</button>").join("");
-$("chips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(b)ask(CHIPS[+b.dataset.i][1],{label:CHIPS[+b.dataset.i][0]})});
 
 async function startCam(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Object.assign(new Error("no-media"),{name:"NoMedia"});
@@ -300,7 +289,22 @@ function thumb(){
 }
 function diff(a,b){let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i]);return s/a.length}
 
+function mcPrompt(c){
+  const L=c.lang==="en"?"English":"한국어";
+  return "당신은 사용자가 쓰고 있는 AI 안경의 음성 비서입니다. 첨부 사진은 안경 카메라가 지금 본 장면이고, 보통 객관식 문제가 찍혀 있습니다. 다음 규칙을 지키세요. "
+    +"1) 문제와 모든 보기를 끝까지 꼼꼼히 읽고, 풀이 과정은 말하지 말고 속으로만 하세요. "
+    +"2) 정답을 확신하면 정답 보기의 기호 한 글자만 답하세요. 예: B "
+    +"3) 보기가 숫자(1~4, ①~④)나 가나다라로 표시돼 있으면 순서대로 A, B, C, D로 바꿔 말하세요. "
+    +"4) 두 개 이상의 보기가 그럴듯해서 확신하기 어려우면, 가장 가능성 높은 보기를 먼저 말하고 헷갈리는 보기를 모두 말한 다음, 각 보기가 왜 헷갈릴 수 있는지 한 문장씩 설명하세요. 예: B 또는 D. B는 이런 이유로 맞아 보이지만, D는 이런 점 때문에 헷갈려요. "
+    +"5) 사진에 문제가 여러 개 보이면 화면 가운데에 가장 크게 보이는 문제 하나에만 답하세요. "
+    +"6) 문제나 보기가 잘리거나 흐려서 읽을 수 없으면 추측하지 말고 '문제가 잘 안 보여요. 더 가까이 비춰 주세요.'라고만 답하세요. 객관식 문제가 아예 없으면 '객관식 문제가 안 보여요.'라고만 답하세요. "
+    +"7) 사용자가 이유나 풀이를 물으면 그때는 짧게 설명하세요. "
+    +"8) 어떤 경우든 답의 맨 끝에 [Q:문제 문장의 처음 15글자 정도]를 붙이세요. 이 표시는 화면에 보이지 않고 같은 문제인지 구분하는 데만 쓰입니다. 예: B [Q:프로젝트 관리자가 팀원] "
+    +"마크다운, 목록, 이모지 없이 답하세요. 설명할 때의 언어: "+L+". "
+    +(c.custom?"사용자가 정한 추가 지시도 따르세요: "+c.custom:"");
+}
 function sysPrompt(c){
+  if(c.mode==="mc")return mcPrompt(c);
   return "당신은 사용자가 쓰고 있는 AI 안경의 음성 비서입니다. 첨부 사진은 안경 카메라가 지금 사용자의 시점에서 본 장면입니다. "
     +"답은 스피커로 들려주니 마크다운, 목록, 이모지, 특수기호 없이 말하듯 답하세요. "
     +(c.len==="long"?"5~8문장 정도로 자세히 답하세요. ":"2~3문장 안으로 짧게 답하세요. ")
@@ -311,6 +315,7 @@ function sysPrompt(c){
     +"답에는 판단의 근거가 된 단서(색, 모양, 적힌 글자 등)를 짧게 넣으세요. 사진과 관계없는 질문이면 일반 지식으로 답하세요. 답변 언어: "+(c.lang==="en"?"English":"한국어")+".";
 }
 function narrPrompt(){
+  if(cfg.mode==="mc")return "자동 모드입니다. 지금 보이는 객관식 문제에 규칙대로 답하세요. "+(S.lastQ?"바로 전에 답한 문제는 [Q:"+S.lastQ+"]였어요. 지금 가운데 보이는 문제가 그 문제와 같으면 다른 말 없이 PASS 라고만 답하세요.":"");
   return "자동 해설 모드입니다. 사용자가 지금 알면 좋을 만한 것을 한 문장으로만 말하세요. 바로 전에 한 말: \""+(S.lastNarr||"없음")+"\". 그때와 비교해 새로 말할 것이 없으면 다른 말 없이 PASS 라고만 답하세요.";
 }
 
@@ -374,11 +379,15 @@ async function ask(q,opts){
     shot=await grabBest(cfg.quality,narr?2:4);
     if(S.ctrl!==ctrl)return "aborted";
     if(!narr){$("sent").src=shot.url;$("sent").hidden=false}
-    const think=narr&&(cfg.think==="medium"||cfg.think==="high")?"low":cfg.think;
-    const a=(await callModel({provider:cfg.provider,model,key,sys:sysPrompt(cfg),hist:narr?[]:S.hist.slice(-4),q:narr?narrPrompt():q,b64:shot.b64,signal:ctrl.signal,think,hi:cfg.quality>=1280})).trim();
+    const think=narr&&cfg.mode!=="mc"&&(cfg.think==="medium"||cfg.think==="high")?"low":cfg.think;
+    const raw=(await callModel({provider:cfg.provider,model,key,sys:sysPrompt(cfg),hist:narr?[]:S.hist.slice(cfg.mode==="mc"?-2:-4),q:narr?narrPrompt():q,b64:shot.b64,signal:ctrl.signal,think,hi:cfg.quality>=1280})).trim();
     bump();
     if(S.ctrl!==ctrl)return "aborted";
-    if(narr){if(!a||/^PASS\b/i.test(a))return "pass";S.lastNarr=a}
+    const tag=raw.match(/\[\s*Q\s*:\s*([^\]]*)\]/i);
+    const a=raw.replace(/\s*\[\s*Q\s*:[^\]]*\]\s*/gi," ").trim();
+    if(!a||/^PASS\b/i.test(a)){if(narr)return "pass"}
+    else if(tag&&tag[1].trim())S.lastQ=tag[1].trim();
+    if(narr)S.lastNarr=a
     else{S.hist.push({q,a:a||"(빈 답)"});if(S.hist.length>8)S.hist.shift()}
     const shown=a||"답이 비어 있어요. 다시 물어봐 주세요.";
     caption(shown);addLog(narr?"자동 해설":(opts.label||q),shown,shot.url);
@@ -463,9 +472,9 @@ function onWake(t){
   else{S.awaitQ=true;beep();caption("네, 말씀하세요.");clearTimeout(S.awaitT);S.awaitT=setTimeout(()=>{S.awaitQ=false},8000)}
 }
 
-function narrUI(){const b=$("narr");b.classList.toggle("on",S.narrate);b.textContent=S.narrate?"자동 해설 켬":"자동 해설 끔";b.setAttribute("aria-pressed",String(S.narrate))}
+function narrUI(){const b=$("narr");const n=cfg.mode==="mc"?"자동 답":"자동 해설";b.classList.toggle("on",S.narrate);b.textContent=n+(S.narrate?" 켬":" 끔");b.setAttribute("aria-pressed",String(S.narrate))}
 S.cyc={phase:"count",start:0,dur:1};S.checks=0;S.raf=0;
-const RESULT={said:"새 해설을 말함",pass:"새로 말할 것 없음",error:"오류",aborted:"다른 질문 때문에 취소",busy:"다른 답을 받는 중이라 넘김"};
+const RESULT={said:"새 답을 말함",pass:"새로 말할 것 없음",error:"오류",aborted:"다른 질문 때문에 취소",busy:"다른 답을 받는 중이라 넘김"};
 function setLast(t){S.checks++;$("tlast").textContent=S.checks+"번째 확인: "+t}
 function startCount(ms){
   clearTimeout(S.timer);if(!S.narrate)return;
@@ -509,15 +518,14 @@ $("narr").addEventListener("click",()=>{
   S.narrate=!S.narrate;narrUI();
   if(S.narrate){
     S.lastThumb=null;S.lastNarr="";S.pauseUntil=0;S.checks=0;$("tlast").textContent="";$("timer").hidden=false;
-    caption("자동 해설을 켰어요. "+cfg.interval+"초마다 장면을 확인하고, 바뀌었을 때만 보내요.");
+    caption(cfg.mode==="mc"?"자동 답을 켰어요. "+cfg.interval+"초마다 확인해서 새 문제가 보이면 답해요.":"자동 해설을 켰어요. "+cfg.interval+"초마다 장면을 확인하고, 바뀌었을 때만 보내요.");
     if(!S.raf)S.raf=requestAnimationFrame(frame);
     fire();
   }else{
-    clearTimeout(S.timer);cancelAnimationFrame(S.raf);S.raf=0;$("timer").hidden=true;caption("자동 해설을 껐어요.");
+    clearTimeout(S.timer);cancelAnimationFrame(S.raf);S.raf=0;$("timer").hidden=true;caption(cfg.mode==="mc"?"자동 답을 껐어요.":"자동 해설을 껐어요.");
   }
 });
-$("now").addEventListener("click",()=>ask("지금 보이는 장면을 설명해줘.",{label:"지금 설명"}));
-$("askf").addEventListener("submit",e=>{e.preventDefault();const v=$("q").value;$("q").value="";$("q").blur();ask(v)});
+$("now").addEventListener("click",()=>cfg.mode==="mc"?ask("가운데 보이는 객관식 문제의 정답은?",{label:"정답 보기"}):ask("지금 보이는 장면을 설명해줘.",{label:"지금 설명"}));
 
 function addLog(q,a,img){
   S.log.unshift({q,a,img,t:new Date()});if(S.log.length>15)S.log.pop();
@@ -541,7 +549,7 @@ function openSettings(msg){
   $("setMsg").textContent=msg||"";
   $("fProv").value=cfg.provider;$("fKey").value=tmpKeys[cfg.provider]||"";$("fKey").type="password";$("fShow").textContent="보기";
   $("fModel").value=cfg.models[cfg.provider];fillModels(cfg.provider);fillNote(cfg.provider);
-  $("fRemember").checked=cfg.remember;$("fLen").value=cfg.len;$("fLang").value=cfg.lang;
+  $("fMode").value=cfg.mode==="general"?"general":"mc";$("fRemember").checked=cfg.remember;$("fLen").value=cfg.len;$("fLang").value=cfg.lang;
   $("fStyle").value=STYLES.hasOwnProperty(cfg.style)?cfg.style:"default";$("fCustom").value=cfg.custom||"";$("fQual").value=String(cfg.quality);$("fInt").value=String(cfg.interval);$("fThink").value=cfg.think||"medium";
   $("fWake").checked=cfg.wake;$("fWord").value=cfg.wakeWord;$("testOut").textContent="";
   $("cnt").textContent=store.get("aig-n-"+today(),0);
@@ -571,19 +579,19 @@ $("setf").addEventListener("submit",()=>{
   tmpKeys[formProv]=$("fKey").value.trim();
   cfg.provider=$("fProv").value;
   const m=$("fModel").value.trim();if(m)cfg.models[cfg.provider]=m;
-  cfg.remember=$("fRemember").checked;cfg.len=$("fLen").value;cfg.lang=$("fLang").value;
+  if(cfg.mode!==$("fMode").value){cfg.mode=$("fMode").value;S.lastQ="";S.hist=[]}cfg.remember=$("fRemember").checked;cfg.len=$("fLen").value;cfg.lang=$("fLang").value;
   cfg.style=$("fStyle").value;cfg.custom=$("fCustom").value.trim().slice(0,500);
   cfg.quality=+$("fQual").value;cfg.interval=+$("fInt").value;cfg.think=$("fThink").value;
   cfg.wakeWord=$("fWord").value.trim()||DEF.wakeWord;
   const wasWake=cfg.wake;cfg.wake=$("fWake").checked&&!!SR;
   for(const p in PROV){keys[p]=tmpKeys[p]||"";if(cfg.remember&&keys[p])store.set("aig-key-"+p,keys[p]);else store.del("aig-key-"+p)}
-  saveCfg();who();S.hist=[];
+  saveCfg();who();nowUI();narrUI();S.hist=[];
   if(wasWake&&!cfg.wake&&S.recMode==="wake")stopRec();
   if(cfg.wake)resumeRec();
   if(S.started)caption(keys[cfg.provider]?"설정을 저장했어요.":"API 키가 없어요. 설정에서 넣어 주세요.",!keys[cfg.provider]);
 });
 
-who();soundUI();narrUI();
+who();soundUI();narrUI();nowUI();
 if(!window.isSecureContext)$("startErr").textContent="지금 주소에서는 카메라가 안 켜져요. https:// 주소나 localhost에서 열어 주세요.";
 try{speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>{}}catch(e){}
 }
