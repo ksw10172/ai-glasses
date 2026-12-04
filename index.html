@@ -169,9 +169,10 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   <label class="f"><span>답변 말투</span><select id="fStyle"><option value="default">기본 (친절한 비서)</option><option value="brief">요점만 (한 문장)</option><option value="casual">친구처럼 (반말)</option><option value="teacher">설명형 (이유와 쓰임까지)</option></select></label>
   <label class="f"><span>추가 지시 (선택, 매번 함께 보내요)</span><textarea id="fCustom" rows="3" maxlength="500" placeholder="예: 답 끝에 내가 할 수 있는 행동을 하나 제안해줘. 숫자는 꼭 단위와 함께 말해줘."></textarea></label>
   <div class="two">
-    <label class="f"><span>보내는 화질</span><select id="fQual"><option value="768">보통 (빠름)</option><option value="1280">선명 (글자용)</option></select></label>
+    <label class="f"><span>보내는 화질</span><select id="fQual"><option value="768">가볍게 (데이터 절약)</option><option value="1280">선명 (기본)</option><option value="1920">최고 (작은 글자)</option></select></label>
     <label class="f"><span>자동 해설 간격</span><select id="fInt"><option value="5">5초</option><option value="10">10초</option><option value="20">20초</option><option value="30">30초</option></select></label>
   </div>
+  <label class="f"><span>생각 깊이 (Gemini 3 계열만 적용)</span><select id="fThink"><option value="minimal">빠르게 (생각 거의 안 함)</option><option value="low">보통</option><option value="medium">꼼꼼하게 (기본)</option><option value="high">아주 꼼꼼하게 (느림)</option></select></label>
   <label class="chk"><input type="checkbox" id="fWake"> 호출어로 부르기 (실험, 마이크가 계속 켜져요)</label>
   <label class="f"><span>호출어</span><input id="fWord" autocomplete="off"></label>
   <div class="bar"><button type="button" class="tbtn" id="fTest">연결 테스트</button><span id="cntLine" style="font-size:14px;color:var(--mute)">오늘 보낸 요청 <b id="cnt">0</b>건</span></div>
@@ -204,7 +205,7 @@ const store={
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},
   del(k){try{localStorage.removeItem(k)}catch(e){}}
 };
-const DEF={provider:"gemini",models:{gemini:PROV.gemini.models[0],claude:PROV.claude.models[0],openai:PROV.openai.models[0]},len:"short",lang:"ko",style:"default",custom:"",quality:768,interval:10,wake:false,wakeWord:"안경아",remember:true,sound:true};
+const DEF={provider:"gemini",models:{gemini:PROV.gemini.models[0],claude:PROV.claude.models[0],openai:PROV.openai.models[0]},len:"short",lang:"ko",style:"default",custom:"",quality:1280,think:"medium",interval:10,wake:false,wakeWord:"안경아",remember:true,sound:true};
 const cfg=Object.assign({},DEF,store.get("aig-cfg",{}));
 cfg.models=Object.assign({},DEF.models,cfg.models||{});
 const keys={};for(const p in PROV)keys[p]=store.get("aig-key-"+p,"");
@@ -214,6 +215,7 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const bump=()=>{const k="aig-n-"+today(),n=store.get(k,0)+1;store.set(k,n);$("cnt").textContent=n};
 const saveCfg=()=>store.set("aig-cfg",cfg);
+if((cfg.v||0)<2){if(cfg.quality<1280)cfg.quality=1280;cfg.think=cfg.think||"medium";cfg.v=2;saveCfg()}
 const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 
 function caption(t,warn){const c=$("cap");c.textContent=t||"";c.hidden=!t;c.classList.toggle("warn",!!warn);c.scrollTop=c.scrollHeight}
@@ -227,7 +229,7 @@ $("chips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(b)a
 async function startCam(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Object.assign(new Error("no-media"),{name:"NoMedia"});
   if(S.stream)S.stream.getTracks().forEach(t=>t.stop());
-  S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:S.facing},width:{ideal:1280},height:{ideal:960}},audio:false});
+  S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:S.facing},width:{ideal:1920},height:{ideal:1440}},audio:false});
   const v=$("vid");v.srcObject=S.stream;v.classList.toggle("mirror",S.facing==="user");
   try{await v.play()}catch(e){}
 }
@@ -259,7 +261,33 @@ function grab(size){
   const k=Math.min(1,size/Math.max(v.videoWidth,v.videoHeight));
   const c=document.createElement("canvas");c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);
   c.getContext("2d").drawImage(v,0,0,c.width,c.height);
-  const url=c.toDataURL("image/jpeg",0.72);
+  const url=c.toDataURL("image/jpeg",0.85);
+  return {url,b64:url.slice(url.indexOf(",")+1)};
+}
+function sharpness(d,w,h){
+  const g=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)g[i]=d[i*4]*0.299+d[i*4+1]*0.587+d[i*4+2]*0.114;
+  let s=0,s2=0,n=0;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x,l=4*g[i]-g[i-1]-g[i+1]-g[i-w]-g[i+w];s+=l;s2+=l*l;n++}
+  return n?s2/n-(s/n)*(s/n):0;
+}
+async function grabBest(size,tries){
+  const v=$("vid");
+  if(!v.videoWidth)throw new Error("카메라가 아직 준비되지 않았어요.");
+  const k=Math.min(1,size/Math.max(v.videoWidth,v.videoHeight));
+  const W=Math.round(v.videoWidth*k),H=Math.round(v.videoHeight*k);
+  const sw=320,sh=Math.max(2,Math.round(320*H/W));
+  const sc=document.createElement("canvas");sc.width=sw;sc.height=sh;
+  const sx=sc.getContext("2d",{willReadFrequently:true});
+  let best=null,bestS=-1;
+  for(let i=0;i<tries;i++){
+    if(i)await new Promise(r=>setTimeout(r,90));
+    const c=document.createElement("canvas");c.width=W;c.height=H;c.getContext("2d").drawImage(v,0,0,W,H);
+    sx.drawImage(c,0,0,sw,sh);
+    const s=sharpness(sx.getImageData(0,0,sw,sh).data,sw,sh);
+    if(s>bestS){bestS=s;best=c}
+  }
+  const url=best.toDataURL("image/jpeg",0.85);
   return {url,b64:url.slice(url.indexOf(",")+1)};
 }
 function thumb(){
@@ -278,7 +306,9 @@ function sysPrompt(c){
     +(c.len==="long"?"5~8문장 정도로 자세히 답하세요. ":"2~3문장 안으로 짧게 답하세요. ")
     +(STYLES[c.style]||"")
     +(c.custom?"사용자가 정한 추가 지시도 따르세요: "+c.custom+" ":"")
-    +"사진에서 확실하지 않은 것은 추측이라고 밝히고, 사진과 관계없는 질문이면 일반 지식으로 답하세요. 답변 언어: "+(c.lang==="en"?"English":"한국어")+".";
+    +"답하기 전에 사진 전체와 가장자리까지 꼼꼼히 보세요. 보이는 글자, 숫자, 상표는 바꾸거나 지어내지 말고 보이는 그대로 말하세요. "
+    +"흐리거나 잘리거나 너무 작아서 확실하지 않은 부분은 추측하지 말고, 잘 안 보인다고 말한 뒤 더 가까이 비추거나 각도를 바꿔 달라고 하세요. "
+    +"답에는 판단의 근거가 된 단서(색, 모양, 적힌 글자 등)를 짧게 넣으세요. 사진과 관계없는 질문이면 일반 지식으로 답하세요. 답변 언어: "+(c.lang==="en"?"English":"한국어")+".";
 }
 function narrPrompt(){
   return "자동 해설 모드입니다. 사용자가 지금 알면 좋을 만한 것을 한 문장으로만 말하세요. 바로 전에 한 말: \""+(S.lastNarr||"없음")+"\". 그때와 비교해 새로 말할 것이 없으면 다른 말 없이 PASS 라고만 답하세요.";
@@ -290,13 +320,13 @@ async function postJSON(url,headers,body,signal){
   if(!r.ok){const m=(j&&j.error&&(j.error.message||j.error.type))||("HTTP "+r.status);throw Object.assign(new Error(m),{status:r.status})}
   return j||{};
 }
-async function callModel({provider,model,key,sys,hist,q,b64,signal}){
+async function callModel({provider,model,key,sys,hist,q,b64,signal,think,hi}){
   if(provider==="gemini"){
     const contents=[];
     hist.forEach(t=>{contents.push({role:"user",parts:[{text:t.q}]});contents.push({role:"model",parts:[{text:t.a}]})});
     contents.push({role:"user",parts:[{inline_data:{mime_type:"image/jpeg",data:b64}},{text:q}]});
     const j=await postJSON("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{"x-goog-api-key":key},
-      {system_instruction:{parts:[{text:sys}]},contents,generationConfig:{maxOutputTokens:1024,temperature:0.4}},signal);
+      {system_instruction:{parts:[{text:sys}]},contents,generationConfig:Object.assign({maxOutputTokens:4096},/^gemini-3/.test(model)&&think?{thinkingConfig:{thinkingLevel:think}}:{})},signal);
     const c=j.candidates&&j.candidates[0];
     if(!c){throw new Error(j.promptFeedback&&j.promptFeedback.blockReason?"요청이 차단됐어요: "+j.promptFeedback.blockReason:"빈 응답이 왔어요.")}
     return ((c.content&&c.content.parts)||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
@@ -311,7 +341,7 @@ async function callModel({provider,model,key,sys,hist,q,b64,signal}){
   }
   const messages=[{role:"system",content:sys}];
   hist.forEach(t=>{messages.push({role:"user",content:t.q});messages.push({role:"assistant",content:t.a})});
-  messages.push({role:"user",content:[{type:"text",text:q},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64,detail:"low"}}]});
+  messages.push({role:"user",content:[{type:"text",text:q},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64,detail:hi?"auto":"low"}}]});
   const j=await postJSON("https://api.openai.com/v1/chat/completions",{Authorization:"Bearer "+key},{model,max_completion_tokens:1500,messages},signal);
   return (j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||"";
 }
@@ -336,12 +366,16 @@ async function ask(q,opts){
   if(S.busy){if(narr)return "busy";if(S.ctrl)S.ctrl.abort()}
   if(!narr)stopSpeak();
   pauseRec();
-  let shot;try{shot=grab(cfg.quality)}catch(e){caption(e.message,true);return "error"}
   const ctrl=new AbortController();S.ctrl=ctrl;S.busy=true;led();
-  if(!narr){$("sent").src=shot.url;$("sent").hidden=false;caption((opts.label||q)+"\n…")}
+  if(!narr)caption((opts.label||q)+"\n…");
   const model=cfg.models[cfg.provider];
+  let shot;
   try{
-    const a=(await callModel({provider:cfg.provider,model,key,sys:sysPrompt(cfg),hist:narr?[]:S.hist.slice(-4),q:narr?narrPrompt():q,b64:shot.b64,signal:ctrl.signal})).trim();
+    shot=await grabBest(cfg.quality,narr?2:4);
+    if(S.ctrl!==ctrl)return "aborted";
+    if(!narr){$("sent").src=shot.url;$("sent").hidden=false}
+    const think=narr&&(cfg.think==="medium"||cfg.think==="high")?"low":cfg.think;
+    const a=(await callModel({provider:cfg.provider,model,key,sys:sysPrompt(cfg),hist:narr?[]:S.hist.slice(-4),q:narr?narrPrompt():q,b64:shot.b64,signal:ctrl.signal,think,hi:cfg.quality>=1280})).trim();
     bump();
     if(S.ctrl!==ctrl)return "aborted";
     if(narr){if(!a||/^PASS\b/i.test(a))return "pass";S.lastNarr=a}
@@ -508,7 +542,7 @@ function openSettings(msg){
   $("fProv").value=cfg.provider;$("fKey").value=tmpKeys[cfg.provider]||"";$("fKey").type="password";$("fShow").textContent="보기";
   $("fModel").value=cfg.models[cfg.provider];fillModels(cfg.provider);fillNote(cfg.provider);
   $("fRemember").checked=cfg.remember;$("fLen").value=cfg.len;$("fLang").value=cfg.lang;
-  $("fStyle").value=STYLES.hasOwnProperty(cfg.style)?cfg.style:"default";$("fCustom").value=cfg.custom||"";$("fQual").value=String(cfg.quality);$("fInt").value=String(cfg.interval);
+  $("fStyle").value=STYLES.hasOwnProperty(cfg.style)?cfg.style:"default";$("fCustom").value=cfg.custom||"";$("fQual").value=String(cfg.quality);$("fInt").value=String(cfg.interval);$("fThink").value=cfg.think||"medium";
   $("fWake").checked=cfg.wake;$("fWord").value=cfg.wakeWord;$("testOut").textContent="";
   $("cnt").textContent=store.get("aig-n-"+today(),0);
   if(!SR){$("fWake").disabled=true;$("fWake").parentElement.lastChild.textContent=" 호출어로 부르기 (이 브라우저는 음성 인식 미지원)"}
@@ -539,7 +573,7 @@ $("setf").addEventListener("submit",()=>{
   const m=$("fModel").value.trim();if(m)cfg.models[cfg.provider]=m;
   cfg.remember=$("fRemember").checked;cfg.len=$("fLen").value;cfg.lang=$("fLang").value;
   cfg.style=$("fStyle").value;cfg.custom=$("fCustom").value.trim().slice(0,500);
-  cfg.quality=+$("fQual").value;cfg.interval=+$("fInt").value;
+  cfg.quality=+$("fQual").value;cfg.interval=+$("fInt").value;cfg.think=$("fThink").value;
   cfg.wakeWord=$("fWord").value.trim()||DEF.wakeWord;
   const wasWake=cfg.wake;cfg.wake=$("fWake").checked&&!!SR;
   for(const p in PROV){keys[p]=tmpKeys[p]||"";if(cfg.remember&&keys[p])store.set("aig-key-"+p,keys[p]);else store.del("aig-key-"+p)}
